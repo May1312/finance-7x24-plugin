@@ -116,7 +116,10 @@ public final class MarketMonitorService {
             watchItems.add(item);
             // 阈值按自选存储代码查；行情源返回的是裸码/大写展示码，不能直接当键
             double threshold = AbnormalThresholds.get(code);
-            if (Math.abs(item.getChangePercent()) >= threshold) {
+            // 仅交易时段内的个股计入异动：闭市后行情停在收盘价，不应继续触发；
+            // 午间休市仍属当日交易时段，行情是当日最新价，照常计入
+            if (MarketHours.isTradingSession(MarketType.fromCode(code))
+                    && Math.abs(item.getChangePercent()) >= threshold) {
                 abnormal.add(item);
                 abnormalThresholds.add(threshold);
             }

@@ -11,14 +11,19 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        intellijIdea("2024.1.7")
+        // 默认按旗舰版构建；沙箱验证可加 -PuseCommunity 改用社区版（无需授权）
+        if (providers.gradleProperty("useCommunity").isPresent) {
+            intellijIdeaCommunity("2024.1.7")
+        } else {
+            intellijIdea("2024.1.7")
+        }
     }
     implementation("com.google.code.gson:gson:2.11.0")
 }
 
 intellijPlatform {
     pluginConfiguration {
-        version = "2.5.0"
+        version = "2.6.0"
 
         ideaVersion {
             sinceBuild = "241"

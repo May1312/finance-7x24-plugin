@@ -12,6 +12,7 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -58,6 +59,26 @@ public class QuoteService {
 
         Map<String, QuoteItem> result = new LinkedHashMap<>();
         List<String> usedSources = new ArrayList<>();
+
+        // 美股隔夜时段（美东 21:00-04:00）：腾讯无隔夜报价，改由新浪隔夜字段先行覆盖美股
+        boolean usOvernight = MarketHours.US_SESSION_OVERNIGHT
+                .equals(MarketHours.usSession(ZonedDateTime.now(MarketHours.US_ZONE)));
+        if (usOvernight) {
+            List<RequestedCode> usCodes = requestedCodes.stream()
+                    .filter(rc -> rc.marketType == MarketType.US)
+                    .collect(Collectors.toList());
+            if (!usCodes.isEmpty()) {
+                try {
+                    Map<String, QuoteItem> sinaUs = fetchSinaQuotes(usCodes, true);
+                    result.putAll(sinaUs);
+                    if (!sinaUs.isEmpty()) {
+                        usedSources.add("新浪财经(美股隔夜)");
+                    }
+                } catch (Exception e) {
+                    LOG.warn("新浪财经美股隔夜行情请求失败", e);
+                }
+            }
+        }
 
         // 东方财富：仅 A股 / 港股
         List<RequestedCode> emCodes = requestedCodes.stream()
@@ -112,7 +133,7 @@ public class QuoteService {
                 List<RequestedCode> normal = missingSina.stream()
                         .filter(rc -> rc.marketType != MarketType.GOLD)
                         .collect(Collectors.toList());
-                sinaItems.putAll(fetchSinaQuotes(normal));
+                sinaItems.putAll(fetchSinaQuotes(normal, usOvernight));
                 List<RequestedCode> gold = missingSina.stream()
                         .filter(rc -> rc.marketType == MarketType.GOLD)
                         .collect(Collectors.toList());
@@ -436,7 +457,7 @@ public class QuoteService {
         return map;
     }
 
-    private Map<String, QuoteItem> fetchSinaQuotes(List<RequestedCode> requestedCodes) throws Exception {
+    private Map<String, QuoteItem> fetchSinaQuotes(List<RequestedCode> requestedCodes, boolean usOvernight) throws Exception {
         Map<String, QuoteItem> map = new LinkedHashMap<>();
         if (requestedCodes.isEmpty()) {
             return map;
@@ -467,7 +488,7 @@ public class QuoteService {
                     item = parseSinaHK(fields, rc.displayCode);
                     break;
                 case US:
-                    item = parseSinaUS(fields, rc.displayCode);
+                    item = parseSinaUS(fields, rc.displayCode, usOvernight);
                     break;
                 default:
                     item = parseSinaA(fields, rc.displayCode);
@@ -546,7 +567,7 @@ public class QuoteService {
         return new QuoteItem(displayCode, fields[1], price, pct, change, open, prevClose, high, low);
     }
 
-    private QuoteItem parseSinaUS(String[] fields, String displayCode) {
+    private QuoteItem parseSinaUS(String[] fields, String displayCode, boolean usOvernight) {
         if (fields.length < 8 || fields[0].isEmpty()) {
             return null;
         }
@@ -557,7 +578,14 @@ public class QuoteService {
         double high = parseDouble(fields[6]);
         double low = parseDouble(fields[7]);
         double prevClose = price - change;
-        return new QuoteItem(displayCode, fields[0], price, pct, change, open, prevClose, high, low);
+        // 隔夜时段：下标 21/22/23 为隔夜最新价及其相对常规收盘的涨跌幅/涨跌额（已与纳斯达克官方接口逐笔核对）
+        boolean overnight = usOvernight && fields.length > 23 && parseDouble(fields[21]) > 0;
+        if (overnight) {
+            price = parseDouble(fields[21]);
+            pct = parseDouble(fields[22]);
+            change = parseDouble(fields[23]);
+        }
+        return new QuoteItem(displayCode, fields[0], price, pct, change, open, prevClose, high, low, overnight);
     }
 
     private QuoteItem parseGoldFields(String[] fields, String displayCode) {
@@ -646,13 +674,16 @@ public class QuoteService {
         return null;
     }
 
-    /** 从 "v_xxx=..." 或 "hq_str_xxx=..." 中提取变量名后缀 xxx */
+    /** 从 "v_xxx=..." 或 "var hq_str_xxx=..." 中提取变量名后缀 xxx */
     private String extractVariableCode(String line, String prefix) {
         int eq = line.indexOf('=');
         if (eq <= 0) {
             return "";
         }
         String varName = line.substring(0, eq).trim();
+        if (varName.startsWith("var ")) {
+            varName = varName.substring(4).trim();
+        }
         if (!varName.startsWith(prefix)) {
             return "";
         }

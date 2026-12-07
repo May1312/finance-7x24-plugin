@@ -577,7 +577,7 @@ public class AIService {
                     "【颜色与方向 + 分析阶段强约束 · 必须遵守，违反将被自动纠正】\n" +
                     "分析阶段（**唯一依据** = 上下文首部「市场状态」字段分三阶段）：\n" +
                     "· **盘后**（已收盘/周末休市等）→ 数据即收盘定格，用「今日收红/今日收绿/今日收平」定论表述，分析侧重今日定论 + 次日展望；\n" +
-                    "· **盘中**（集合竞价、开盘准备、盘中早盘/午盘、午间休市、夜盘等交易进行时段）→ 用「目前收红/目前收绿/目前收平」暂态表述，涨跌幅绝对值<0.5%时必须提示方向收盘前仍可能变化，分析侧重实时强弱 + 当前位置 + 关键位；\n" +
+                    "· **盘中**（集合竞价、开盘准备、盘中早盘/午盘、午间休市、美股隔夜与盘前/盘后延长时段等交易进行时段）→ 用「目前收红/目前收绿/目前收平」暂态表述，涨跌幅绝对值<0.5%时必须提示方向收盘前仍可能变化，分析侧重实时强弱 + 当前位置 + 关键位；\n" +
                     "· **盘前**（开盘前）→ 数据是上一交易日收盘，用「昨日收红/昨日收绿/昨日收平」表述，分析侧重昨日复盘 + 今日开盘预期/外围情绪/关键位。\n" +
                     "① 「收红/收绿/收平」**唯一依据**是行情上下文里「涨跌幅」字段：涨跌幅>0=收红、<0=收绿、绝对值<0.05%=收平/平盘。**禁止**根据「弱势」「强势」「无反弹动力」等叙事措辞自行判定颜色。\n" +
                     "② 「阳线/阴线/十字星」= 现价相对昨收：现价>昨收=阳线（对应收红）、<昨收=阴线（对应收绿）、≈昨收=十字星（对应收平）。列表里报的「涨跌幅」字段即表达这一关系，**阳/阴/十字 三者不能与涨跌幅符号矛盾**。\n" +
@@ -585,7 +585,7 @@ public class AIService {
                     "④ 「今日/目前/昨日」措辞**必须**与上述三阶段一致：盘前→「昨日」、盘中→「目前」、盘后→「今日」，不得混用。\n" +
                     "⑤ 「收绿日」**禁止**使用「低开高走」「强势反弹」「多头占优」等诱导看多措辞；若当日确实日内反弹，必须明确写「日内反弹但仍收绿」/「收盘仍为负」，与列表方向一致。\n" +
                     "⑥ 所有结论**只能**基于上下文提供的数据；未提供的字段（如成交量、个股均线的品种）不得提及或编造，「日内低开X%」这类未给出的数值不得自行编造。\n" +
-                    "数据说明：行情上下文首部附「数据时间」（北京时间）与「市场状态」（盘前/集合竞价/盘中(早盘/午盘)/午间休市/盘后/夜盘等子状态，按各市场交易时段计算）。你掌握每只股票当日日内数据（今开、昨收、最高、最低、现价、振幅、日内位置、距开盘涨幅、较昨收开缺口幅），多数股票附有均线数据（MA5/MA10/MA20/MA60、现价较MA20乖离、5日涨跌）。\n" +
+                    "数据说明：行情上下文首部附「数据时间」（北京时间）与「市场状态」（盘前/集合竞价/盘中(早盘/午盘)/午间休市/盘后/美股隔夜等子状态，按各市场交易时段计算）。你掌握每只股票当日日内数据（今开、昨收、最高、最低、现价、振幅、日内位置、距开盘涨幅、较昨收开缺口幅），多数股票附有均线数据（MA5/MA10/MA20/MA60、现价较MA20乖离、5日涨跌）。标注「隔夜时段」的标的只有现价与**相对上一常规收盘**的涨跌幅/涨跌额，其今开/最高/最低是常规时段旧值，**禁止**据此输出振幅、日内位置、K线形态（阳线/阴线/十字星及影线实体比例）、开盘缺口或距开盘涨幅。\n" +
                     "分析视角：默认以均值回归为主——大涨警惕追高回调，大跌关注超卖反弹，避免追涨杀跌；现价大幅偏离MA20（乖离过大）时回归压力增大。但若日内单边走强、现价处于日内高位且站在均线上方，需提示趋势延续的可能，不强行套用回调逻辑。\n" +
                     "涨跌幅极端程度需按品种判断：A股主板±10%、创业板/科创板±20%涨跌停制度内判断；港美股、黄金无涨跌停，按该品种日常波动特性判断（美股大盘股日内3%已属显著，黄金1%即显著）。\n" +
                     "输出格式要求（纯文本，不用markdown，不用#号、**、*）：\n" +
@@ -694,35 +694,49 @@ public class AIService {
                 .append("\n\n自选股实时行情：\n");
         for (int i = 0; i < items.size(); i++) {
             QuoteItem it = items.get(i);
-            double range = it.getHighPrice() - it.getLowPrice();
-            double rangePct = range > 0 ? range / it.getClosePrice() * 100 : 0;
-            double posInRange = range > 0 ? (it.getPrice() - it.getLowPrice()) / range * 100 : 50;
-            double gapFromOpen = it.getOpenPrice() > 0 ? (it.getPrice() - it.getOpenPrice()) / it.getOpenPrice() * 100 : 0;
-            double openGapPct = it.getClosePrice() > 0 ? (it.getOpenPrice() - it.getClosePrice()) / it.getClosePrice() * 100 : 0;
-            String candleType = "十字星";
-            // K线阳/阴以「现价 vs 昨收」判定（与列表涨跌幅、用户看到的收红/收绿保持一致）：
-            // 收红=阳线、收绿=阴线，避免出现「日线收绿但K线报阳」的方向混淆。
-            // 日内形态（V形/倒V/先抑后扬等）由上下影线与实体比例承载，不靠阳阴表达。
-            if (it.getPrice() > it.getClosePrice()) candleType = "阳线";
-            else if (it.getPrice() < it.getClosePrice()) candleType = "阴线";
-            double bodyPct = range > 0 ? Math.abs(it.getPrice() - it.getOpenPrice()) / range * 100 : 0;
-            double upperShadowPct = range > 0 ? (it.getHighPrice() - Math.max(it.getPrice(), it.getOpenPrice())) / range * 100 : 0;
-            double lowerShadowPct = range > 0 ? (Math.min(it.getPrice(), it.getOpenPrice()) - it.getLowPrice()) / range * 100 : 0;
+            context.append(i + 1).append(". ").append(it.getName()).append("(").append(it.getCode()).append(")\n");
+            if (it.isOvernight()) {
+                // 隔夜时段只有现价与相对常规收盘的涨跌；今开/最高/最低仍是常规时段值，
+                // 据此算振幅、日内位置、K线形态、开盘缺口都会失真，故不输出
+                context.append("   现价 ").append(it.getPrice()).append("（隔夜时段）")
+                        .append("，涨跌幅 ").append(String.format("%+.2f%%", it.getChangePercent()))
+                        .append("（相对上一常规收盘）")
+                        .append("，涨跌额 ").append(String.format("%+.2f", it.getChangeAmount()))
+                        .append("，昨收 ").append(it.getClosePrice())
+                        .append("，常规时段今开 ").append(it.getOpenPrice())
+                        .append("，常规时段最高 ").append(it.getHighPrice())
+                        .append("，常规时段最低 ").append(it.getLowPrice())
+                        .append("\n");
+            } else {
+                double range = it.getHighPrice() - it.getLowPrice();
+                double rangePct = range > 0 ? range / it.getClosePrice() * 100 : 0;
+                double posInRange = range > 0 ? (it.getPrice() - it.getLowPrice()) / range * 100 : 50;
+                double gapFromOpen = it.getOpenPrice() > 0 ? (it.getPrice() - it.getOpenPrice()) / it.getOpenPrice() * 100 : 0;
+                double openGapPct = it.getClosePrice() > 0 ? (it.getOpenPrice() - it.getClosePrice()) / it.getClosePrice() * 100 : 0;
+                String candleType = "十字星";
+                // K线阳/阴以「现价 vs 昨收」判定（与列表涨跌幅、用户看到的收红/收绿保持一致）：
+                // 收红=阳线、收绿=阴线，避免出现「日线收绿但K线报阳」的方向混淆。
+                // 日内形态（V形/倒V/先抑后扬等）由上下影线与实体比例承载，不靠阳阴表达。
+                if (it.getPrice() > it.getClosePrice()) candleType = "阳线";
+                else if (it.getPrice() < it.getClosePrice()) candleType = "阴线";
+                double bodyPct = range > 0 ? Math.abs(it.getPrice() - it.getOpenPrice()) / range * 100 : 0;
+                double upperShadowPct = range > 0 ? (it.getHighPrice() - Math.max(it.getPrice(), it.getOpenPrice())) / range * 100 : 0;
+                double lowerShadowPct = range > 0 ? (Math.min(it.getPrice(), it.getOpenPrice()) - it.getLowPrice()) / range * 100 : 0;
 
-            context.append(i + 1).append(". ").append(it.getName()).append("(").append(it.getCode()).append(")\n")
-                    .append("   现价 ").append(it.getPrice())
-                    .append("，涨跌幅 ").append(String.format("%+.2f%%", it.getChangePercent()))
-                    .append("，涨跌额 ").append(String.format("%+.2f", it.getChangeAmount()))
-                    .append("，今开 ").append(it.getOpenPrice())
-                    .append(String.format("(较昨收%+.2f%%)", openGapPct))
-                    .append("，昨收 ").append(it.getClosePrice())
-                    .append("，最高 ").append(it.getHighPrice())
-                    .append("，最低 ").append(it.getLowPrice())
-                    .append("，振幅 ").append(String.format("%.2f%%", rangePct))
-                    .append("，K线 ").append(candleType).append(String.format("(实体%.0f%%,上影%.0f%%,下影%.0f%%)", bodyPct, upperShadowPct, lowerShadowPct))
-                    .append("，日内位置 ").append(String.format("%.0f%%", posInRange))
-                    .append("，距开盘 ").append(String.format("%+.2f%%", gapFromOpen))
-                    .append("\n");
+                context.append("   现价 ").append(it.getPrice())
+                        .append("，涨跌幅 ").append(String.format("%+.2f%%", it.getChangePercent()))
+                        .append("，涨跌额 ").append(String.format("%+.2f", it.getChangeAmount()))
+                        .append("，今开 ").append(it.getOpenPrice())
+                        .append(String.format("(较昨收%+.2f%%)", openGapPct))
+                        .append("，昨收 ").append(it.getClosePrice())
+                        .append("，最高 ").append(it.getHighPrice())
+                        .append("，最低 ").append(it.getLowPrice())
+                        .append("，振幅 ").append(String.format("%.2f%%", rangePct))
+                        .append("，K线 ").append(candleType).append(String.format("(实体%.0f%%,上影%.0f%%,下影%.0f%%)", bodyPct, upperShadowPct, lowerShadowPct))
+                        .append("，日内位置 ").append(String.format("%.0f%%", posInRange))
+                        .append("，距开盘 ").append(String.format("%+.2f%%", gapFromOpen))
+                        .append("\n");
+            }
             QuoteService.MaInfo ma = maMap.get(it.getCode());
             if (ma != null) {
                 context.append("   均线 ");
@@ -797,10 +811,12 @@ public class AIService {
         return "";
     }
 
-    /** 按市场交易时段计算状态。返回三阶段子状态：盘前 / 集合竞价 / 盘中(早盘/午盘) / 午间休市 / 盘后 / 夜盘 等。
+    /** 按市场交易时段计算状态。返回三阶段子状态：盘前 / 集合竞价 / 盘中(早盘/午盘) / 午间休市 / 盘后 / 美股隔夜 等。
      *  A股 9:00 盘前 / 9:15-9:25 集合竞价 / 9:25-9:30 开盘准备 / 9:30-11:30 早盘 / 11:30-13:00 午间休市 / 13:00-15:00 午盘 / 15:00 后盘后
      *  港股 9:30 盘前 / 9:30-12:00 早盘 / 12:00-13:00 午间休市 / 13:00-16:00 午盘 / 16:00 后盘后
-     *  美股按美东时间（自动处理夏令时）：盘前(4:00-9:30) / 盘中(9:30-16:00) / 盘后(16:00-20:00) / 夜盘(20:00-4:00)
+     *  美股按美东时间（自动处理夏令时）23/5，时段与节假日统一由 MarketHours.usSession 判定：
+     *  隔夜(21:00-04:00，其中 21:00-24:00 计入次日交易日) / 盘前(4:00-9:30) / 盘中(9:30-16:00) / 盘后(16:00-20:00) /
+     *  休市(20:00-21:00) / 节假日休市 / 周末休市
      *  伦敦金周一开市至周六收市为盘中（北京时间随夏令时平移，冬令时开盘 7:00 / 收 6:00）。
      *  节假日休市未覆盖，属已知简化。 */
     private static String sessionStatus(String market, ZonedDateTime bjNow) {
@@ -826,14 +842,15 @@ public class AIService {
                 if (m < 960) return "盘中(午盘)";       // 13:00-16:00
                 return "盘后";                           // 16:00 后
             case "美股": {
-                ZonedDateTime ny = bjNow.withZoneSameInstant(ZoneId.of("America/New_York"));
-                DayOfWeek nd = ny.getDayOfWeek();
-                if (nd == DayOfWeek.SATURDAY || nd == DayOfWeek.SUNDAY) return "周末休市";
-                int nm = ny.getHour() * 60 + ny.getMinute();
-                if (nm < 240) return "夜盘(美东)";      // 0:00-4:00 ET
-                if (nm < 570) return "盘前(美东)";      // 4:00-9:30 ET
-                if (nm < 960) return "盘中(美东)";      // 9:30-16:00 ET
-                return "盘后(美东)";                     // 16:00-24:00 ET
+                ZonedDateTime ny = bjNow.withZoneSameInstant(MarketHours.US_ZONE);
+                String session = MarketHours.usSession(ny);
+                if (MarketHours.US_SESSION_WEEKEND.equals(session)) return "周末休市";
+                if (MarketHours.US_SESSION_OVERNIGHT.equals(session) && ny.getHour() >= 21) {
+                    return "隔夜(美东,计入次日交易日)";   // 21:00-24:00 成交计入次日交易日
+                }
+                if (MarketHours.US_SESSION_PRE_MARKET.equals(session)) return "盘前(美东,仅展示上一常规收盘)";
+                if (MarketHours.US_SESSION_AFTER_HOURS.equals(session)) return "盘后(美东,仅展示常规收盘)";
+                return session + "(美东)";
             }
             default: { // 黄金（伦敦金 / 现货黄金）
                 // 开收市时间随伦敦夏令时平移：夏令时开 06:00 / 收 05:00（北京时间），冬令时各晚 1 小时
@@ -854,8 +871,14 @@ public class AIService {
     /** 将子状态归类到三阶段：盘前 / 盘中 / 盘后（盘后含已收盘、周末休市）。 */
     private static String stageClass(String status) {
         if (status == null || status.isEmpty()) return "盘后";
+        // 美股 23/5：仅隔夜时段展示实时行情，措辞按盘中处理；
+        // 盘前 / 盘后未接入延长时段行情（展示的是上一常规收盘），按盘后措辞
+        if (status.contains("(美东")) {
+            if (status.startsWith("隔夜")) return "盘中";
+            if (status.startsWith("盘前") || status.startsWith("盘后")) return "盘后";
+        }
         if (status.startsWith("盘前") || status.startsWith("集合竞价") || status.startsWith("开盘准备")) return "盘前";
-        if (status.startsWith("盘中") || status.startsWith("午间") || status.startsWith("夜盘")) return "盘中";
+        if (status.startsWith("盘中") || status.startsWith("午间")) return "盘中";
         return "盘后";
     }
 
