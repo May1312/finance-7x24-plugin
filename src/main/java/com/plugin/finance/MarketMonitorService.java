@@ -6,9 +6,11 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -105,6 +107,11 @@ public final class MarketMonitorService {
         for (QuoteItem item : items) {
             itemMap.put(CodeUtils.stripPrefix(item.getCode()), item);
         }
+        // 大盘三大指数已在「大盘」区逐行展示，自选里若也存了同一只，异动区不再重复列出
+        Set<String> benchmarkKeys = new HashSet<>();
+        for (String indexCode : INDEX_CODES) {
+            benchmarkKeys.add(CodeUtils.stripPrefix(indexCode));
+        }
         List<QuoteItem> watchItems = new ArrayList<>();
         List<QuoteItem> abnormal = new ArrayList<>();
         List<Double> abnormalThresholds = new ArrayList<>();
@@ -119,6 +126,7 @@ public final class MarketMonitorService {
             // 仅交易时段内的个股计入异动：闭市后行情停在收盘价，不应继续触发；
             // 午间休市仍属当日交易时段，行情是当日最新价，照常计入
             if (MarketHours.isTradingSession(MarketType.fromCode(code))
+                    && !benchmarkKeys.contains(CodeUtils.stripPrefix(code))
                     && Math.abs(item.getChangePercent()) >= threshold) {
                 abnormal.add(item);
                 abnormalThresholds.add(threshold);
