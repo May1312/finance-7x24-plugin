@@ -162,4 +162,46 @@ public final class MarketHours {
         if (dow == DayOfWeek.MONDAY) return !t.isBefore(open);
         return !t.isBefore(open) || t.isBefore(close);
     }
+
+    /** 闭市原因文案（仅 isOpen 为 false 时调用）：区分午间休市 / 结算休市 / 周末休市等 */
+    public static String closedReason(MarketType market) {
+        switch (market) {
+            case A: {
+                ZoneId sh = ZoneId.of("Asia/Shanghai");
+                DayOfWeek dow = LocalDate.now(sh).getDayOfWeek();
+                if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return "周末休市";
+                LocalTime t = LocalTime.now(sh);
+                return !t.isBefore(LocalTime.of(11, 30)) && t.isBefore(LocalTime.of(13, 0)) ? "午间休市" : "闭市中";
+            }
+            case HK: {
+                ZoneId hk = ZoneId.of("Asia/Hong_Kong");
+                DayOfWeek dow = LocalDate.now(hk).getDayOfWeek();
+                if (dow == DayOfWeek.SATURDAY || dow == DayOfWeek.SUNDAY) return "周末休市";
+                LocalTime t = LocalTime.now(hk);
+                return !t.isBefore(LocalTime.of(12, 0)) && t.isBefore(LocalTime.of(13, 0)) ? "午间休市" : "闭市中";
+            }
+            case US: {
+                String s = usSession(ZonedDateTime.now(US_ZONE));
+                if (US_SESSION_WEEKEND.equals(s)) return "周末休市";
+                if (US_SESSION_HOLIDAY.equals(s)) return "节假日休市";
+                if (US_SESSION_PRE_MARKET.equals(s)) return "盘前暂停";
+                if (US_SESSION_AFTER_HOURS.equals(s)) return "盘后暂停";
+                if (US_SESSION_PAUSE.equals(s)) return "休市";
+                return "闭市中";
+            }
+            default: {
+                ZoneId sh = ZoneId.of("Asia/Shanghai");
+                ZonedDateTime now = ZonedDateTime.now(sh);
+                DayOfWeek dow = now.getDayOfWeek();
+                LocalTime t = now.toLocalTime();
+                boolean dst = ZoneId.of("Europe/London").getRules().isDaylightSavings(now.toInstant());
+                LocalTime open = dst ? LocalTime.of(6, 0) : LocalTime.of(7, 0);
+                LocalTime close = dst ? LocalTime.of(5, 0) : LocalTime.of(6, 0);
+                if (dow == DayOfWeek.SUNDAY) return "周末休市";
+                if (dow == DayOfWeek.SATURDAY && !t.isBefore(close)) return "周末休市";
+                if (dow == DayOfWeek.MONDAY && t.isBefore(open)) return "周末休市";
+                return "结算休市";
+            }
+        }
+    }
 }

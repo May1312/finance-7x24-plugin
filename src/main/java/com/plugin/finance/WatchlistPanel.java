@@ -151,9 +151,12 @@ public class WatchlistPanel extends JPanel {
             return;
         }
         if (!marketOpenFor(codes)) {
-            autoRefreshTimer.stop();
-            statusLabel.setText("闭市中");
+            // 闭市不停表：停表后午休/盘前/结算窗结束将无人唤醒，行情会一直停在旧值
+            statusLabel.setText(MarketHours.closedReason(MarketType.fromCode(codes.get(0))));
             return;
+        }
+        if (!statusLabel.getText().contains("下次刷新")) {
+            setStatus("交易中");
         }
         if (isRefreshing) return;
         countdownSeconds--;
@@ -556,8 +559,9 @@ public class WatchlistPanel extends JPanel {
         }
 
         boolean marketClosed = !marketOpenFor(fetchCodes);
+        String closedText = marketClosed ? MarketHours.closedReason(MarketType.fromCode(codes.get(0))) : "";
         if (marketClosed) {
-            setStatus("闭市中");
+            setStatus(closedText);
         } else {
             isRefreshing = true;
             setStatus("刷新中...");
@@ -590,7 +594,7 @@ public class WatchlistPanel extends JPanel {
                         updateIndexDisplay();
 
                         if (marketClosed) {
-                            statusLabel.setText("闭市中 · 上次行情 " + LocalTime.now().format(timeFormatter));
+                            statusLabel.setText(closedText + " · 上次行情 " + LocalTime.now().format(timeFormatter));
                         }
                         isRefreshing = false;
                     });
@@ -598,7 +602,7 @@ public class WatchlistPanel extends JPanel {
                 } catch (Exception e) {
                     lastException = e;
                     if (attempt < 3) {
-                        SwingUtilities.invokeLater(() -> setStatus(marketClosed ? "闭市中" : "行情加载中，正在重试..."));
+                        SwingUtilities.invokeLater(() -> setStatus(marketClosed ? closedText : "行情加载中，正在重试..."));
                     }
                     try { Thread.sleep(1500); } catch (InterruptedException ie) {
                         Thread.currentThread().interrupt();
@@ -609,11 +613,11 @@ public class WatchlistPanel extends JPanel {
             Exception failure = lastException;
             SwingUtilities.invokeLater(() -> {
                 if (tableModel.getRowCount() > 0) {
-                    setStatus(marketClosed ? "闭市中 · 上次行情 " + LocalTime.now().format(timeFormatter) : "网络波动，显示上次行情");
+                    setStatus(marketClosed ? closedText + " · 上次行情 " + LocalTime.now().format(timeFormatter) : "网络波动，显示上次行情");
                 } else if (!marketClosed) {
                     setStatus("行情加载失败，请稍后重试");
                 } else {
-                    setStatus("闭市中");
+                    setStatus(closedText);
                 }
                 isRefreshing = false;
             });
@@ -1128,7 +1132,9 @@ public class WatchlistPanel extends JPanel {
         }
     }
 
-    /** 名称 + 代码两行式单元格：名称一行、代码小字灰色一行。
+    private static final Color NIGHT_COLOR = new JBColor(new Color(0x2F6FAD), new Color(0x8AB4F8));
+
+    /** 名称 + 代码两行式单元格：名称一行、代码小字灰色一行；美股隔夜行情在代码后标「· 夜盘」。
      *  面板保持透明，否则会盖住表格自绘的行分隔线（数值列渲染器透明、行线可见，需保持一致）；选中时才自行填充高亮背景。 */
     private static class NameCodeCellRenderer extends JPanel implements TableCellRenderer {
         private final JLabel nameLabel = new JLabel();
@@ -1152,17 +1158,20 @@ public class WatchlistPanel extends JPanel {
                                                        boolean hasFocus, int row, int column) {
             selected = isSelected;
             setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
+            boolean overnight = false;
             if (value instanceof QuoteItem) {
                 QuoteItem item = (QuoteItem) value;
                 nameLabel.setText(item.getName());
-                codeLabel.setText(item.getCode());
+                overnight = item.isOvernight();
+                codeLabel.setText(overnight ? item.getCode() + " · 夜盘" : item.getCode());
             } else {
                 nameLabel.setText(value == null ? "" : String.valueOf(value));
                 codeLabel.setText("");
             }
             Color mainFg = isSelected ? table.getSelectionForeground() : table.getForeground();
             nameLabel.setForeground(mainFg);
-            codeLabel.setForeground(isSelected ? mainFg : UIManager.getColor("Label.infoForeground"));
+            codeLabel.setForeground(isSelected ? mainFg
+                    : overnight ? NIGHT_COLOR : UIManager.getColor("Label.infoForeground"));
             return this;
         }
 
