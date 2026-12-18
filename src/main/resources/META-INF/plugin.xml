@@ -1,7 +1,7 @@
 <idea-plugin>
     <id>com.ylplugin.eastmoney7x24</id>
     <name>Finance 7x24 News</name>
-    <version>2.6.1</version>
+    <version>2.7.0</version>
     <vendor>plugin</vendor>
     <description><![CDATA[
         Finance 7x24 News shows public financial news, watchlist quotes and AI-powered analysis in IntelliJ IDEA. It supports 7x24 news updates, stock/ETF/index watchlists for A-share, HK, US and international gold markets, automatic refresh per market hours, multi-source fallback quote data, one-click AI news interpretation, and AI portfolio analysis with multi-turn chat.
@@ -15,11 +15,14 @@
     <depends>com.intellij.modules.platform</depends>
 
     <change-notes><![CDATA[
-        <b>2.6.1</b>
+        <b>2.7.0</b>
         <ul>
-            <li>修复：自选页在午间休市、黄金结算休市、美股盘前/盘后结束后不再自动恢复刷新的问题——闭市时不再停止定时器，开市后自动恢复行情刷新</li>
-            <li>优化：闭市状态文案按市场细分——A股/港股「午间休市」、黄金「结算休市」、美股「盘前暂停/盘后暂停/休市/节假日休市」、各市场「周末休市」，不再统一显示「闭市中」</li>
-            <li>新增：美股隔夜时段自选行在代码后显示「· 夜盘」标记（蓝色小字），与常规时段行情区分</li>
+            <li>新增：交易日历热更新——A 股节假日（timor.tech）与港股公众假期（香港政府 1823 日历）在 IDE 启动后后台拉取并缓存，24 小时刷新，失败/离线回退内置日历</li>
+            <li>新增：A 股/港股内置 2026-2027 节假日日历与港股半日市，闭市文案区分「节假日休市」</li>
+            <li>新增：美股休市日与提前收盘日按 NYSE 规则逐年推算；黄金元旦/圣诞固定休市规则化，无需年度硬编码</li>
+            <li>新增：行情三源解析、AI 流式/响应解析、交易日历与缓存等单元测试</li>
+            <li>修复：工具窗口重新显示后快讯「下次刷新」倒计时停在 20 秒不动的问题</li>
+            <li>优化：网络请求统一走共享应用线程池与 QuoteService 实例复用；状态栏文案显式状态化；删除自选精确匹配；窗口重新显示按当前页签恢复计时器</li>
         </ul>
     ]]></change-notes>
 
@@ -36,6 +39,10 @@
                 instance="com.plugin.finance.AISettingsConfigurable"/>
         <applicationService
                 serviceImplementation="com.plugin.finance.MarketMonitorService"/>
+        <applicationService
+                serviceImplementation="com.plugin.finance.MarketCalendarService"/>
+        <postStartupActivity
+                implementation="com.plugin.finance.MarketCalendarRefreshActivity"/>
         <statusBarWidgetFactory
                 id="Finance7x24.Market"
                 implementation="com.plugin.finance.MarketStatusBarWidgetFactory"

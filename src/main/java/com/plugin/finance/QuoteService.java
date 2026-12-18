@@ -356,19 +356,25 @@ public class QuoteService {
             if (rc == null) {
                 continue;
             }
-            map.put(rc.code, new QuoteItem(
-                    rc.displayCode,
-                    getString(quote, "f14"),
-                    getDouble(quote, "f2"),
-                    getDouble(quote, "f3"),
-                    getDouble(quote, "f4"),
-                    getDouble(quote, "f17"),
-                    getDouble(quote, "f18"),
-                    getDouble(quote, "f15"),
-                    getDouble(quote, "f16")
-            ));
+            QuoteItem item = parseEastmoneyQuote(quote, rc);
+            map.put(rc.code, item);
         }
         return map;
+    }
+
+    /** 东财 ulist 单条行情字段映射：f12 代码 / f14 名称 / f2 现价 / f3 涨跌幅 / f4 涨跌额 / f17 开 / f18 昨收 / f15 高 / f16 低 */
+    static QuoteItem parseEastmoneyQuote(JsonObject quote, RequestedCode rc) {
+        return new QuoteItem(
+                rc.displayCode,
+                getString(quote, "f14"),
+                getDouble(quote, "f2"),
+                getDouble(quote, "f3"),
+                getDouble(quote, "f4"),
+                getDouble(quote, "f17"),
+                getDouble(quote, "f18"),
+                getDouble(quote, "f15"),
+                getDouble(quote, "f16")
+        );
     }
 
     private Map<String, QuoteItem> fetchTencentQuotes(List<RequestedCode> requestedCodes) throws Exception {
@@ -396,27 +402,27 @@ public class QuoteService {
                 continue;
             }
             String[] fields = payload.split("~");
-            if (fields.length < 33 || fields[1].isEmpty()) {
-                continue;
+            QuoteItem item = parseTencentFields(fields, rc.displayCode);
+            if (item != null) {
+                map.put(rc.code, item);
             }
-            double currentPrice = parseDouble(fields[3]);
-            double closePrice = parseDouble(fields[4]);
-            double openPrice = parseDouble(fields.length > 5 ? fields[5] : "");
-            double highPrice = parseDouble(fields.length > 33 ? fields[33] : "");
-            double lowPrice = parseDouble(fields.length > 34 ? fields[34] : "");
-            map.put(rc.code, new QuoteItem(
-                    rc.displayCode,
-                    fields[1],
-                    currentPrice,
-                    parseDouble(fields[32]),
-                    parseDouble(fields[31]),
-                    openPrice,
-                    closePrice,
-                    highPrice,
-                    lowPrice
-            ));
         }
         return map;
+    }
+
+    /** 腾讯普通行情字段映射：~ 分隔，1 名称 / 3 现价 / 4 昨收 / 5 开 / 31 涨跌额 / 32 涨跌幅 / 33 高 / 34 低 */
+    static QuoteItem parseTencentFields(String[] fields, String displayCode) {
+        if (fields.length < 33 || fields[1].isEmpty()) {
+            return null;
+        }
+        double currentPrice = parseDouble(fields[3]);
+        double closePrice = parseDouble(fields[4]);
+        double openPrice = parseDouble(fields.length > 5 ? fields[5] : "");
+        double highPrice = parseDouble(fields.length > 33 ? fields[33] : "");
+        double lowPrice = parseDouble(fields.length > 34 ? fields[34] : "");
+        return new QuoteItem(displayCode, fields[1], currentPrice,
+                parseDouble(fields[32]), parseDouble(fields[31]),
+                openPrice, closePrice, highPrice, lowPrice);
     }
 
     private Map<String, QuoteItem> fetchTencentGoldQuotes(List<RequestedCode> requestedCodes) throws Exception {
@@ -539,7 +545,7 @@ public class QuoteService {
         return map;
     }
 
-    private QuoteItem parseSinaA(String[] fields, String displayCode) {
+    static QuoteItem parseSinaA(String[] fields, String displayCode) {
         if (fields.length < 6 || fields[0].isEmpty()) {
             return null;
         }
@@ -553,7 +559,7 @@ public class QuoteService {
         return new QuoteItem(displayCode, fields[0], price, pct, change, open, prevClose, high, low);
     }
 
-    private QuoteItem parseSinaHK(String[] fields, String displayCode) {
+    static QuoteItem parseSinaHK(String[] fields, String displayCode) {
         if (fields.length < 7 || fields[1].isEmpty()) {
             return null;
         }
@@ -567,7 +573,7 @@ public class QuoteService {
         return new QuoteItem(displayCode, fields[1], price, pct, change, open, prevClose, high, low);
     }
 
-    private QuoteItem parseSinaUS(String[] fields, String displayCode, boolean usOvernight) {
+    static QuoteItem parseSinaUS(String[] fields, String displayCode, boolean usOvernight) {
         if (fields.length < 8 || fields[0].isEmpty()) {
             return null;
         }
@@ -588,7 +594,7 @@ public class QuoteService {
         return new QuoteItem(displayCode, fields[0], price, pct, change, open, prevClose, high, low, overnight);
     }
 
-    private QuoteItem parseGoldFields(String[] fields, String displayCode) {
+    static QuoteItem parseGoldFields(String[] fields, String displayCode) {
         if (fields.length < 8 || fields[0].isEmpty()) {
             return null;
         }
@@ -603,7 +609,7 @@ public class QuoteService {
         return new QuoteItem(displayCode, name, current, pct, change, open, prevClose, high, low);
     }
 
-    private List<RequestedCode> parseRequestedCodes(List<String> codes) {
+    static List<RequestedCode> parseRequestedCodes(List<String> codes) {
         List<RequestedCode> requestedCodes = new ArrayList<>();
         for (String code : codes) {
             RequestedCode requestedCode = parseRequestedCode(code);
@@ -614,7 +620,7 @@ public class QuoteService {
         return requestedCodes;
     }
 
-    private RequestedCode parseRequestedCode(String rawCode) {
+    static RequestedCode parseRequestedCode(String rawCode) {
         String c = rawCode == null ? "" : rawCode.trim().toLowerCase();
         if (c.isEmpty()) {
             return null;
@@ -675,7 +681,7 @@ public class QuoteService {
     }
 
     /** 从 "v_xxx=..." 或 "var hq_str_xxx=..." 中提取变量名后缀 xxx */
-    private String extractVariableCode(String line, String prefix) {
+    static String extractVariableCode(String line, String prefix) {
         int eq = line.indexOf('=');
         if (eq <= 0) {
             return "";
@@ -690,7 +696,7 @@ public class QuoteService {
         return varName.substring(prefix.length()).toLowerCase();
     }
 
-    private String extractPayload(String line) {
+    static String extractPayload(String line) {
         int q1 = line.indexOf('"');
         int q2 = line.lastIndexOf('"');
         if (q1 < 0 || q2 <= q1) {
@@ -730,21 +736,21 @@ public class QuoteService {
         return sb.toString();
     }
 
-    private String inferMarketPrefix(String code) {
+    static String inferMarketPrefix(String code) {
         if ("000001".equals(code)) {
             return "sh";
         }
         return code.startsWith("5") || code.startsWith("6") || code.startsWith("9") ? "sh" : "sz";
     }
 
-    private String getString(JsonObject obj, String key) {
+    static String getString(JsonObject obj, String key) {
         if (obj.has(key) && !obj.get(key).isJsonNull()) {
             return obj.get(key).getAsString();
         }
         return "";
     }
 
-    private double getDouble(JsonObject obj, String key) {
+    static double getDouble(JsonObject obj, String key) {
         if (obj.has(key) && !obj.get(key).isJsonNull()) {
             try {
                 return obj.get(key).getAsDouble();
@@ -754,7 +760,7 @@ public class QuoteService {
         return 0;
     }
 
-    private double parseDouble(String value) {
+    static double parseDouble(String value) {
         try {
             return Double.parseDouble(value);
         } catch (NumberFormatException ignored) {
@@ -762,7 +768,7 @@ public class QuoteService {
         }
     }
 
-    private static class RequestedCode {
+    static class RequestedCode {
         final String code;
         final String displayCode;
         final MarketType marketType;

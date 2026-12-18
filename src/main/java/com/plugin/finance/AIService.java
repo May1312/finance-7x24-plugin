@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -540,6 +541,8 @@ public class AIService {
         t.setDaemon(true);
         return t;
     });
+    /** 均线拉取复用同一 QuoteService 实例（无状态；内部 MA_EXECUTOR 自管线程池） */
+    private static final QuoteService SHARED_QUOTE_SERVICE = new QuoteService();
 
     /** 中止当前流式请求；createAiService 每次新建实例，不会跨请求残留 */
     private volatile boolean cancelled = false;
@@ -818,14 +821,15 @@ public class AIService {
      *  隔夜(21:00-04:00，其中 21:00-24:00 计入次日交易日) / 盘前(4:00-9:30) / 盘中(9:30-16:00) / 盘后(16:00-20:00) /
      *  休市(20:00-21:00) / 节假日休市 / 周末休市
      *  伦敦金周一开市至周六收市为盘中（北京时间随夏令时平移，冬令时开盘 7:00 / 收 6:00）。
-     *  节假日休市未覆盖，属已知简化。 */
+     *  A股/港股/黄金节假日与港股半日市统一由 MarketHours 的日历判定。 */
     private static String sessionStatus(String market, ZonedDateTime bjNow) {
         DayOfWeek dow = bjNow.getDayOfWeek();
         boolean weekday = dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY;
         int m = bjNow.getHour() * 60 + bjNow.getMinute();
         switch (market) {
-            case "A股":
+            case "A股": {
                 if (!weekday) return "周末休市";
+                if (MarketHours.isHoliday(MarketType.A, bjNow.toLocalDate())) return "节假日休市";
                 if (m < 540) return "盘前";             // < 9:00
                 if (m < 555) return "盘前";             // 9:00-9:15
                 if (m < 565) return "集合竞价";         // 9:15-9:25
@@ -834,13 +838,17 @@ public class AIService {
                 if (m < 780) return "午间休市";         // 11:30-13:00
                 if (m < 900) return "盘中(午盘)";       // 13:00-15:00
                 return "盘后";                           // 15:00 后
-            case "港股":
+            }
+            case "港股": {
                 if (!weekday) return "周末休市";
+                if (MarketHours.isHoliday(MarketType.HK, bjNow.toLocalDate())) return "节假日休市";
                 if (m < 570) return "盘前";             // < 9:30
                 if (m < 720) return "盘中(早盘)";       // 9:30-12:00
+                if (m >= 720 && MarketHours.isHKHalfDay(bjNow.toLocalDate())) return "盘后"; // 半日市 12:00 收市
                 if (m < 780) return "午间休市";         // 12:00-13:00
                 if (m < 960) return "盘中(午盘)";       // 13:00-16:00
                 return "盘后";                           // 16:00 后
+            }
             case "美股": {
                 ZonedDateTime ny = bjNow.withZoneSameInstant(MarketHours.US_ZONE);
                 String session = MarketHours.usSession(ny);
@@ -858,11 +866,17 @@ public class AIService {
                         .isDaylightSavings(bjNow.toInstant());
                 int openMin = dst ? 360 : 420;
                 int closeMin = dst ? 300 : 360;
+                LocalDate date = bjNow.toLocalDate();
                 if (dow == DayOfWeek.SUNDAY) return "周末休市";
                 if (dow == DayOfWeek.SATURDAY) {
-                    return m < closeMin ? "盘中(伦敦金)" : "周末休市";
+                    if (m >= closeMin) return "周末休市";
+                    // 周六凌晨延续周五交易日
+                    return MarketHours.isHoliday(MarketType.GOLD, date.minusDays(1)) ? "节假日休市" : "盘中(伦敦金)";
                 }
                 if (dow == DayOfWeek.MONDAY && m < openMin) return "盘前(伦敦金)";
+                // 早盘延续上一交易日，节假日按交易日归属判断
+                LocalDate sessionDate = m < closeMin ? date.minusDays(1) : date;
+                if (MarketHours.isHoliday(MarketType.GOLD, sessionDate)) return "节假日休市";
                 return "盘中(伦敦金)";
             }
         }
@@ -972,7 +986,7 @@ public class AIService {
             // 拉取日K均线（专用线程池并行，逐只失败自动降级为无均线行）
             Map<String, QuoteService.MaInfo> maMap;
             try {
-                maMap = new QuoteService().fetchMaInfos(items);
+                maMap = SHARED_QUOTE_SERVICE.fetchMaInfos(items);
                 PluginLog.info("[AIService] fetchMaInfos done, ma_count=" + maMap.size() + "/" + items.size());
             } catch (Exception e) {
                 PluginLog.error("[AIService] fetchMaInfos failed, fallback to no-MA context", e);
@@ -1829,7 +1843,7 @@ public class AIService {
     }
 
     /** 去除 markdown 格式符号 */
-    private String stripMarkdown(String text) {
+    static String stripMarkdown(String text) {
         if (text == null) return "";
         return text
                 .replaceAll("\\*\\*([^*]+)\\*\\*", "$1")

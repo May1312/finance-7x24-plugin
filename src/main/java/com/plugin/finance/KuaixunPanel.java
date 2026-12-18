@@ -6,6 +6,7 @@ import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 
@@ -44,6 +45,9 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
     private volatile List<KuaixunItem> latestItems = new ArrayList<>();
     private long countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
     private boolean isRefreshing = false;
+    /** 状态栏文案由「基础文案 + 可选倒计时后缀」显式状态渲染，不再从已显示文本反解析 */
+    private String statusBaseText = "正在加载 7x24 快讯...";
+    private boolean showCountdown = false;
     /** 行情快照更新时重算已有卡片的自选关联标记（回调在 EDT） */
     private final Runnable marketListener = this::refreshCardMarks;
 
@@ -54,8 +58,6 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
         this.project = project;
         setLayout(new BorderLayout());
         setBorder(JBUI.Borders.empty(4));
-
-        JPanel newsPanel = new JPanel(new BorderLayout());
 
         cardsPanel.setLayout(new BoxLayout(cardsPanel, BoxLayout.Y_AXIS));
         cardsPanel.setBackground(new JBColor(new Color(0xF2F3F5), new Color(0x2B2D30)));
@@ -102,29 +104,27 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
         // 统一用一个1秒tick的timer：倒计时+到0触发刷新，避免两个timer不同步
         autoRefreshTimer = new Timer(COUNTDOWN_STEP_MS, e -> tickAndAutoRefresh());
 
-        // 切换tab时控制对应面板的timer：只激活当前tab的计时
-        tabs.addChangeListener(e -> {
-            Component selected = tabs.getSelectedComponent();
-            if (selected == newsPanel) {
-                // 切到快讯
-                if (!autoRefreshTimer.isRunning()) {
-                    autoRefreshTimer.start();
-                }
-                watchlistPanel.pauseTimer();
-            } else if (selected == watchlistPanel) {
-                // 切到自选
-                autoRefreshTimer.stop();
-                watchlistPanel.resumeTimer();
-            } else {
-                // AI 会话页签：两边的行情轮询都停掉
-                autoRefreshTimer.stop();
-                watchlistPanel.pauseTimer();
+        // 切换 tab 时控制对应面板的 timer：只激活当前 tab 的计时
+        tabs.addChangeListener(e -> syncTimersToSelectedTab());
+
+        syncTimersToSelectedTab();
+    }
+
+    /** 按当前选中页签恢复对应计时器：快讯 / 自选 / AI 会话互斥，避免后台页签白跑轮询 */
+    private void syncTimersToSelectedTab() {
+        Component selected = tabs.getSelectedComponent();
+        if (selected == newsPanel) {
+            if (!autoRefreshTimer.isRunning()) {
+                autoRefreshTimer.start();
             }
-        });
-        
-        autoRefreshTimer.start();
-        // 初始在快讯tab，暂停自选的timer
-        watchlistPanel.pauseTimer();
+            watchlistPanel.pauseTimer();
+        } else if (selected == watchlistPanel) {
+            autoRefreshTimer.stop();
+            watchlistPanel.resumeTimer();
+        } else {
+            autoRefreshTimer.stop();
+            watchlistPanel.pauseTimer();
+        }
     }
 
     @Override
@@ -137,10 +137,8 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
     @Override
     public void addNotify() {
         super.addNotify();
-        // 只有当前停在快讯页签时才恢复轮询，避免 AI 会话页签下白跑请求
-        if (tabs.getSelectedComponent() == newsPanel && !autoRefreshTimer.isRunning()) {
-            autoRefreshTimer.start();
-        }
+        // 恢复显示时按当前页签同步计时器，避免 AI 会话/快讯页签下白跑或计时器不恢复
+        syncTimersToSelectedTab();
         MarketMonitorService.getInstance().addListener(marketListener);
         refreshData();
     }
@@ -159,22 +157,27 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
 
     /** 只更新状态栏右侧的倒计时文字，不影响左侧的时间戳前缀 */
     private void updateCountdownDisplay() {
-        String text = statusLabel.getText();
-        if (text.contains("下次刷新")) {
-            String prefix = text.substring(0, text.indexOf("下次刷新"));
-            statusLabel.setText(prefix + "下次刷新" + countdownSeconds + "秒");
-        } else {
-            setStatus(text);
-        }
+        renderStatus();
     }
 
-    /** 设置状态栏（含倒计时后缀），刷新中时不显示倒计时 */
+    /** 设置状态栏（带倒计时后缀） */
     private void setStatus(String baseText) {
-        if (baseText.equals("刷新中...")) {
-            statusLabel.setText(baseText);
-        } else {
-            statusLabel.setText(baseText + "    下次刷新" + countdownSeconds + "秒");
-        }
+        statusBaseText = baseText;
+        showCountdown = true;
+        renderStatus();
+    }
+
+    /** 刷新中只显示基础文案，不拼倒计时 */
+    private void setRefreshingStatus() {
+        statusBaseText = "刷新中...";
+        showCountdown = false;
+        renderStatus();
+    }
+
+    private void renderStatus() {
+        statusLabel.setText(showCountdown
+                ? statusBaseText + "    下次刷新" + countdownSeconds + "秒"
+                : statusBaseText);
     }
 
     private void refreshData() {
@@ -183,12 +186,12 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
         countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
         currentPage = 1;
         cardsPanel.removeAll();
-        setStatus("刷新中...");
+        setRefreshingStatus();
         loadPage(currentPage);
     }
 
     private void loadPage(int page) {
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             try {
                 List<KuaixunItem> items = service.fetchPage(page);
                 SwingUtilities.invokeLater(() -> {
@@ -215,7 +218,7 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
                     setStatus("加载失败，请稍后重试");
                 });
             }
-        }).start();
+        });
     }
 
     /** 使用 SwingWorker 做自动刷新检查 */
@@ -223,7 +226,7 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
         isRefreshing = true;
         // 立即显示"刷新中..."状态，卡片半透明闪烁
         SwingUtilities.invokeLater(() -> {
-            setStatus("刷新中...");
+            setRefreshingStatus();
             for (int i = cardsPanel.getComponentCount() - 1; i >= 0; i--) {
                 Component c = cardsPanel.getComponent(i);
                 if (c instanceof NewsCard) {
@@ -300,60 +303,6 @@ public class KuaixunPanel extends JPanel implements AiSessionHost {
             }
         };
         worker.execute();
-    }
-
-    /** 旧版手动刷新（保留兼容） */
-    private void checkNewData() {
-        new Thread(() -> {
-            try {
-                List<KuaixunItem> items = service.fetchPage(1);
-                SwingUtilities.invokeLater(() -> latestItems = new ArrayList<>(items));
-                boolean hasNew = false;
-                for (int i = items.size() - 1; i >= 0; i--) {
-                    KuaixunItem item = items.get(i);
-                    String id = item.getId();
-                    if (id != null && !id.isEmpty() && !knownIds.contains(id)) {
-                        hasNew = true;
-                        break;
-                    }
-                }
-                if (!hasNew) {
-                    countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
-                    return;
-                }
-                SwingUtilities.invokeLater(() -> {
-                    javax.swing.JViewport viewport = this.newsScrollPane.getViewport();
-                    int savedVpY = viewport.getViewPosition().y;
-                    final List<javax.swing.JComponent> inserted = new java.util.ArrayList<>();
-                    for (int i = items.size() - 1; i >= 0; i--) {
-                        KuaixunItem item = items.get(i);
-                        String id = item.getId();
-                        if (id != null && !id.isEmpty() && !knownIds.contains(id)) {
-                            knownIds.add(id);
-                            javax.swing.JComponent card = createCard(item);
-                            cardsPanel.add(card, 0);
-                            inserted.add(0, card);
-                            cardsPanel.add(Box.createVerticalStrut(JBUI.scale(4)), 1);
-                        }
-                    }
-                    cardsPanel.revalidate();
-                    SwingUtilities.invokeLater(() -> {
-                        int insertedHeight = 0;
-                        for (javax.swing.JComponent c : inserted) {
-                            insertedHeight += c.getHeight();
-                        }
-                        int spacerCount = inserted.size();
-                        insertedHeight += spacerCount * JBUI.scale(4);
-                        viewport.setViewPosition(new java.awt.Point(0, savedVpY + insertedHeight));
-                        cardsPanel.repaint();
-                    });
-                    setStatus("最后更新 " + LocalTime.now().format(timeFormatter));
-                });
-                countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
-            } catch (Exception ignored) {
-                countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
-            }
-        }).start();
     }
 
     private boolean determineHasNew(List<KuaixunItem> items) {

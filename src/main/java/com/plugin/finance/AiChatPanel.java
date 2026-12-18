@@ -2,6 +2,7 @@ package com.plugin.finance;
 
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -299,7 +300,7 @@ public class AiChatPanel extends JPanel {
         thinkingPanel.setVisible(true);
         setRequesting(true);
 
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             try {
                 AIService svc = serviceFactory.get();
                 cancelRef.set(svc::cancel);
@@ -312,7 +313,7 @@ public class AiChatPanel extends JPanel {
             } catch (Exception e) {
                 failRequest("服务初始化失败: " + e.getMessage());
             }
-        }, "ai-chat-request").start();
+        });
     }
 
     private void setRequesting(boolean busy) {

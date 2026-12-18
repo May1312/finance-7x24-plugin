@@ -3,6 +3,7 @@ package com.plugin.finance;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
 
 import javax.swing.*;
@@ -133,7 +134,7 @@ public class StockSearchDialog extends JDialog {
             return;
         }
         resultList.setEmptyText("搜索中...");
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             List<StockSearchService.StockSearchItem> results = searchService.search(keyword);
             SwingUtilities.invokeLater(() -> {
                 listModel.clear();
@@ -145,7 +146,7 @@ public class StockSearchDialog extends JDialog {
                     }
                 }
             });
-        }).start();
+        });
     }
 
     private void addSelected() {

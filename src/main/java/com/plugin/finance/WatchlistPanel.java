@@ -4,6 +4,7 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.Project;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -93,6 +94,9 @@ public class WatchlistPanel extends JPanel {
     private volatile List<QuoteItem> lastIndexData = new ArrayList<>();
     private long countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
     private boolean isRefreshing = false;
+    /** 状态栏文案由「基础文案 + 可选倒计时后缀」显式状态渲染，不再从已显示文本反解析 */
+    private String statusBaseText = "就绪";
+    private boolean showCountdown = false;
 
     private static final int REFRESH_INTERVAL_MS = 10000;
     private static final int COUNTDOWN_STEP_MS = 1000;
@@ -152,10 +156,10 @@ public class WatchlistPanel extends JPanel {
         }
         if (!marketOpenFor(codes)) {
             // 闭市不停表：停表后午休/盘前/结算窗结束将无人唤醒，行情会一直停在旧值
-            statusLabel.setText(MarketHours.closedReason(MarketType.fromCode(codes.get(0))));
+            setStatusPlain(MarketHours.closedReason(MarketType.fromCode(codes.get(0))));
             return;
         }
-        if (!statusLabel.getText().contains("下次刷新")) {
+        if (!showCountdown) {
             setStatus("交易中");
         }
         if (isRefreshing) return;
@@ -168,19 +172,29 @@ public class WatchlistPanel extends JPanel {
     }
 
     private void updateCountdownDisplay() {
-        String text = statusLabel.getText();
-        if (text.contains("下次刷新")) {
-            String prefix = text.substring(0, text.indexOf("下次刷新"));
-            statusLabel.setText(prefix + "下次刷新" + countdownSeconds + "秒");
+        if (showCountdown) {
+            renderStatus();
         }
     }
 
+    /** 设置带倒计时后缀的状态文案 */
     private void setStatus(String baseText) {
-        if (baseText.equals("刷新中...")) {
-            statusLabel.setText(baseText);
-        } else {
-            statusLabel.setText(baseText + "    下次刷新" + countdownSeconds + "秒");
-        }
+        statusBaseText = baseText;
+        showCountdown = true;
+        renderStatus();
+    }
+
+    /** 设置不拼倒计时的状态文案（刷新中 / 休市说明 / 各类提示） */
+    private void setStatusPlain(String baseText) {
+        statusBaseText = baseText;
+        showCountdown = false;
+        renderStatus();
+    }
+
+    private void renderStatus() {
+        statusLabel.setText(showCountdown
+                ? statusBaseText + "    下次刷新" + countdownSeconds + "秒"
+                : statusBaseText);
     }
 
     private void initTopPanel() {
@@ -402,7 +416,7 @@ public class WatchlistPanel extends JPanel {
             }
         }
         saveCodes(new ArrayList<>(existing));
-        statusLabel.setText("已添加 " + codes.size() + " 只自选股，正在刷新...");
+        setStatusPlain("已添加 " + codes.size() + " 只自选股，正在刷新...");
         resumeTimer();
         refreshQuotes(true);
     }
@@ -418,7 +432,7 @@ public class WatchlistPanel extends JPanel {
         }
         if (!parsed.isEmpty()) {
             saveCodes(new ArrayList<>(existing));
-            statusLabel.setText("已添加 " + parsed.size() + " 只自选股，正在刷新...");
+            setStatusPlain("已添加 " + parsed.size() + " 只自选股，正在刷新...");
             resumeTimer();
             refreshQuotes(true);
         }
@@ -433,21 +447,23 @@ public class WatchlistPanel extends JPanel {
             int modelRow = quoteTable.convertRowIndexToModel(row);
             Object v = tableModel.getValueAt(modelRow, 0);
             if (v instanceof QuoteItem) {
-                codesToRemove.add(((QuoteItem) v).getCode());
+                String stored = storedCodeFor((QuoteItem) v);
+                if (stored != null) {
+                    codesToRemove.add(stored);
+                }
             }
         }
 
         List<String> codes = parseCodes();
         List<String> before = new ArrayList<>(codes);
-        codes.removeIf(c -> codesToRemove.stream()
-                .anyMatch(ctr -> c.toLowerCase().endsWith(ctr.toLowerCase())));
+        codes.removeIf(codesToRemove::contains);
         saveCodes(codes);
         for (String code : before) {
             if (!codes.contains(code)) {
                 AbnormalThresholds.set(code, null);
             }
         }
-        statusLabel.setText("已删除 " + codesToRemove.size() + " 只");
+        setStatusPlain("已删除 " + codesToRemove.size() + " 只");
         refreshQuotes(true);
     }
 
@@ -496,7 +512,7 @@ public class WatchlistPanel extends JPanel {
             AbnormalThresholds.set(code, value);
         }
         MarketMonitorService.getInstance().refreshNow();
-        statusLabel.setText(value == null ? "已恢复默认异动阈值" : "异动阈值已设为 " + input + "%");
+        setStatusPlain(value == null ? "已恢复默认异动阈值" : "异动阈值已设为 " + input + "%");
     }
 
     /** 表格内是行情源展示码（裸码/大写），映射回自选存储的规范化代码 */
@@ -551,7 +567,7 @@ public class WatchlistPanel extends JPanel {
         if (codes.isEmpty()) {
             // 无自选时只拉底部大盘指数，状态栏保留添加提示（此前会误显示「闭市中」）
             tableModel.setRowCount(0);
-            statusLabel.setText(parseCodes().isEmpty() ? "点击「添加」搜索股票" : "当前市场无自选股");
+            setStatusPlain(parseCodes().isEmpty() ? "点击「添加」搜索股票" : "当前市场无自选股");
             if (!indexCodes.isEmpty()) {
                 refreshIndexData(true);
             }
@@ -564,11 +580,11 @@ public class WatchlistPanel extends JPanel {
             setStatus(closedText);
         } else {
             isRefreshing = true;
-            setStatus("刷新中...");
+            setStatusPlain("刷新中...");
         }
         countdownSeconds = REFRESH_INTERVAL_MS / COUNTDOWN_STEP_MS;
 
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             Exception lastException = null;
             for (int attempt = 0; attempt <= 3; attempt++) {
                 try {
@@ -594,7 +610,7 @@ public class WatchlistPanel extends JPanel {
                         updateIndexDisplay();
 
                         if (marketClosed) {
-                            statusLabel.setText(closedText + " · 上次行情 " + LocalTime.now().format(timeFormatter));
+                            setStatusPlain(closedText + " · 上次行情 " + LocalTime.now().format(timeFormatter));
                         }
                         isRefreshing = false;
                     });
@@ -621,19 +637,19 @@ public class WatchlistPanel extends JPanel {
                 }
                 isRefreshing = false;
             });
-        }).start();
+        });
     }
 
     private void refreshIndexData(boolean force) {
         List<String> indexCodes = currentIndexCodes();
         if (indexCodes.isEmpty()) return;
         if (!force && !marketOpenFor(indexCodes)) return;
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             try {
                 lastIndexData = quoteService.fetchQuotes(indexCodes);
             } catch (Exception ignored) {}
             SwingUtilities.invokeLater(() -> updateIndexDisplay());
-        }).start();
+        });
     }
 
     private List<String> currentIndexCodes() {
@@ -881,7 +897,7 @@ public class WatchlistPanel extends JPanel {
             return;
         }
         final String digest = newsDigest == null ? "" : newsDigest;
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             // 自选清单带上名称，AI 才能按行业/主题做关联（一次批量行情请求，失败降级为纯代码）
             String brief;
             List<String> codes = parseCodes();
@@ -921,7 +937,7 @@ public class WatchlistPanel extends JPanel {
                         AI_SESSION_INTERPRETATION, "AI 快讯解读", systemPrompt);
                 session.send(firstMessage);
             });
-        }).start();
+        });
     }
 
     /**
@@ -933,7 +949,7 @@ public class WatchlistPanel extends JPanel {
         // 拉行情阶段先给反馈，拿到数据后再切换成按只数计的等待文案
         session.startLoading("正在获取行情数据...");
 
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             PluginLog.info("[WatchlistPanel] runAiAutoAnalysis thread started, market=" + marketName);
             List<QuoteItem> items = getFilteredItems();
             PluginLog.info("[WatchlistPanel] getFilteredItems returned " + (items != null ? items.size() : 0) + " items");
@@ -978,7 +994,7 @@ public class WatchlistPanel extends JPanel {
             } catch (Exception e) {
                 session.failRequest("服务初始化失败: " + e.getMessage());
             }
-        }).start();
+        });
     }
 
     private List<QuoteItem> getFilteredItems() {
@@ -995,7 +1011,6 @@ public class WatchlistPanel extends JPanel {
 
     @Override public void addNotify() {
         super.addNotify();
-        if (!autoRefreshTimer.isRunning()) autoRefreshTimer.start();
         refreshQuotes(true);
     }
 

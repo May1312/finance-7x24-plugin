@@ -19,11 +19,12 @@ dependencies {
         }
     }
     implementation("com.google.code.gson:gson:2.11.0")
+    testImplementation("junit:junit:4.13.2")
 }
 
 intellijPlatform {
     pluginConfiguration {
-        version = "2.6.1"
+        version = "2.7.0"
 
         ideaVersion {
             sinceBuild = "241"

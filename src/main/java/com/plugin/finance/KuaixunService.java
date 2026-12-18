@@ -1,6 +1,5 @@
 package com.plugin.finance;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -16,26 +15,11 @@ import java.util.List;
 
 public class KuaixunService {
     private static final String API_URL = "https://newsapi.eastmoney.com/kuaixun/v2/api/list?column=102&p=%d&limit=50";
-    private static final String API_CHECK_URL =
-            "https://newsapi.eastmoney.com/kuaixun/v2/api/list?column=102&id=%s&count=count";
-    private final Gson gson = new Gson();
 
     public List<KuaixunItem> fetchPage(int page) throws Exception {
         String urlStr = String.format(API_URL, page);
         JsonObject json = doRequest(urlStr);
         return parseResult(json);
-    }
-
-    public int checkNewCount(String latestId) throws Exception {
-        String urlStr = String.format(API_CHECK_URL, latestId);
-        JsonObject json = doRequest(urlStr);
-        if (json != null) {
-            int rc = json.get("rc").getAsInt();
-            if (rc == 1) {
-                return json.get("count").getAsInt();
-            }
-        }
-        return 0;
     }
 
     private JsonObject doRequest(String urlStr) throws Exception {

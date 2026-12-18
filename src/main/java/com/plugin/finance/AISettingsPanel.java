@@ -5,6 +5,7 @@ import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 
@@ -534,7 +535,7 @@ public class AISettingsPanel extends JPanel {
         });
         testTimer.start();
 
-        new Thread(() -> {
+        AppExecutorUtil.getAppExecutorService().execute(() -> {
             String result = null;
             String failure = null;
             try {
@@ -548,7 +549,7 @@ public class AISettingsPanel extends JPanel {
             final String finalFailure = failure;
             SwingUtilities.invokeLater(() ->
                     finishTest(startAt, finalResult, finalFailure));
-        }, "AI-Settings-TestConnection").start();
+        });
     }
 
     /** 回到 EDT：停计时器、恢复按钮、就地显示结果摘要；面板已关闭时不再弹窗打扰 */
